@@ -815,6 +815,94 @@ void CompatDispatch(void* object, void* function, void* parameters, void* result
     }
 }
 
+std::atomic<bool> shield_trace{false};
+
+template <typename T>
+bool ShieldTraceRead(u64 object, const char* name, T& value) {
+    const u32 offset = CompatOffset(object, name);
+    return offset != 0 && CompatRead(object + offset, &value, sizeof(value));
+}
+
+u64 ShieldTraceLocal(u64 function, u64 frame, const char* name) {
+    const u64 locals = CompatWord(frame + 0x30);
+    u32 depth = 0;
+    for (u64 prop = CompatWord(function + 0x70); locals != 0 && prop != 0 && depth < 64;
+         prop = CompatWord(prop + 0x60), ++depth) {
+        if (CompatName(prop, name)) {
+            return locals + LiveDword(prop + 0x90);
+        }
+    }
+    return 0;
+}
+
+bool ShieldTraceHasTag(u64 contact, const char* name) {
+    struct Tags {
+        u64 data;
+        s32 size;
+        s32 capacity;
+    } tags{};
+    if (!ShieldTraceRead(contact, "Tags", tags) || tags.size < 0 || tags.size > 64 ||
+        tags.capacity < tags.size || (tags.size != 0 && tags.data == 0)) {
+        return false;
+    }
+    for (s32 i = 0; i < tags.size; ++i) {
+        if (CompatNameIndex(static_cast<u32>(CompatWord(tags.data + i * 8)), name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ShieldTraceAssignment(void* object, void* frame, void* result, u64 code) {
+    const u64 stack = reinterpret_cast<u64>(frame);
+    const u64 function = LiveWord(stack + 0x18);
+    const auto opcode = *reinterpret_cast<const u8*>(code);
+    const bool resolution_assignment = opcode == 0 &&
+                                       CompatFunction(function, "InternalProcessContact") &&
+                                       CompatName(LiveWord(code + 1), "Resolution");
+    const bool health_assignment = opcode == 1 && CompatFunction(function, "SetHealth") &&
+                                   CompatName(LiveWord(code + 1), "m_ShieldHealth");
+    const u64 shield = reinterpret_cast<u64>(object);
+    if ((!resolution_assignment && !health_assignment) ||
+        !CompatClass(shield, "DVSummonerShieldComponent")) {
+        return false;
+    }
+
+    const u64 owner = CompatObject(shield, "m_DVPawnOwner");
+    float before = 0.0f;
+    const bool before_valid = ShieldTraceRead(shield, "m_ShieldHealth", before);
+    const auto assignment = original.load(std::memory_order_acquire);
+    if (health_assignment) {
+        assignment(object, frame, result);
+        float after = 0.0f;
+        const bool after_valid = ShieldTraceRead(shield, "m_ShieldHealth", after);
+        LOG_INFO(Input, "[DMC SHIELD] health shield={:#x} owner={:#x} before={} after={} valid={}",
+                 shield, owner, before, after, before_valid && after_valid);
+        return true;
+    }
+
+    const u64 resolution_field = ShieldTraceLocal(function, stack, "Resolution");
+    const u64 contact = CompatWord(ShieldTraceLocal(function, stack, "CombatContact"));
+    const u64 attacker = CompatObject(contact, "OriginatorActor");
+    const char* character = CompatClass(attacker, "DVPawn_Vergil")  ? "Vergil"
+                            : CompatClass(attacker, "DVPawn_Dante") ? "Dante"
+                                                                    : "other";
+    float damage = 0.0f;
+    const bool damage_valid = ShieldTraceRead(contact, "DamageAmount", damage);
+    assignment(object, frame, result);
+    u8 resolution = 255;
+    const bool resolved = CompatRead(resolution_field, &resolution, sizeof(resolution));
+    LOG_INFO(Input,
+             "[DMC SHIELD] hit shield={:#x} owner={:#x} contact={:#x} attacker={} "
+             "axe={} gauntlets={} rebellion={} reflect={} damage={} damage_valid={} "
+             "health={} health_valid={} resolution={} resolution_valid={}",
+             shield, owner, contact, character, ShieldTraceHasTag(contact, "Axe"),
+             ShieldTraceHasTag(contact, "Gauntlets"), ShieldTraceHasTag(contact, "Rebellion"),
+             ShieldTraceHasTag(contact, "Reflect"), damage, damage_valid, before, before_valid,
+             static_cast<unsigned>(resolution), resolved);
+    return true;
+}
+
 bool TrainerHealthAssignment(void* object, void* frame, void* result, u64 code, u32 flags) {
     if ((flags & (ZeroDamage | OneHitKill | FullResources)) == 0 ||
         *reinterpret_cast<const u8*>(code) != 0x01 ||
@@ -852,6 +940,10 @@ void PS4_SYSV_ABI CompatLet(void* object, void* frame, void* result) {
         return original.load(std::memory_order_acquire)(object, frame, result);
     }
     const u64 code = Operand(frame);
+    if (shield_trace.load(std::memory_order_relaxed) &&
+        ShieldTraceAssignment(object, frame, result, code)) {
+        return;
+    }
     const u32 flags = trainer_flags.load(std::memory_order_relaxed);
     if (flags != 0 && TrainerHealthAssignment(object, frame, result, code, flags)) {
         return;
@@ -1113,6 +1205,17 @@ void EvadeTrace::Install(u64 base) {
 
 } // namespace
 
+bool ToggleShieldTrace() {
+    if (!compat_enabled) {
+        return false;
+    }
+    const bool enabled = !shield_trace.load(std::memory_order_relaxed);
+    shield_trace.store(enabled, std::memory_order_relaxed);
+    LOG_INFO(Input, "[DMC SHIELD] Capture {} trainer_flags={:#x}", enabled ? "on" : "off",
+             trainer_flags.load(std::memory_order_relaxed));
+    return true;
+}
+
 bool ToggleTrainer(unsigned key) {
     if (!compat_enabled || key < 1 || key > 5) {
         return false;
@@ -1198,6 +1301,9 @@ void Install() {
 #else
 namespace Input::DmcPlay {
 void Install() {}
+bool ToggleShieldTrace() {
+    return false;
+}
 bool ToggleTrainer(unsigned) {
     return false;
 }

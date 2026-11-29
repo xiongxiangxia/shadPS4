@@ -238,6 +238,10 @@ void WindowSDL::WaitEvent() {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+            event.key.scancode == SDL_SCANCODE_F9 && Input::DmcPlay::ToggleShieldTrace()) {
+            break;
+        }
+        if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
             event.key.scancode >= SDL_SCANCODE_KP_1 &&
             event.key.scancode <= SDL_SCANCODE_KP_5 &&
             Input::DmcPlay::ToggleTrainer(event.key.scancode - SDL_SCANCODE_KP_1 + 1)) {

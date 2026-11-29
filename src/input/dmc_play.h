@@ -5,5 +5,6 @@
 
 namespace Input::DmcPlay {
 void Install();
+bool ToggleShieldTrace();
 bool ToggleTrainer(unsigned key);
 }

@@ -1,8 +1,8 @@
-name: DmC trainer candidate
+name: DmC shield diagnostics
 
 on:
   push:
-    branches: [dmc-trainer]
+    branches: [dmc-shield-diagnostics]
     paths-ignore:
       - '**/*.md'
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: dmc-trainer-${{ github.ref }}
+  group: dmc-shield-diagnostics-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -47,5 +47,5 @@ jobs:
           Get-FileHash package\shadPS4.exe -Algorithm SHA256 | Format-List | Out-File package\SHA256.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: shadPS4-DMC-TRAINER-CAMERA-${{ matrix.label }}-windows-${{ github.sha }}
+          name: shadPS4-DMC-SHIELD-TRACE-CAMERA-${{ matrix.label }}-windows-${{ github.sha }}
           path: package/
