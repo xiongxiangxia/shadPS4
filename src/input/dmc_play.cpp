@@ -823,6 +823,15 @@ bool ShieldTraceRead(u64 object, const char* name, T& value) {
     return offset != 0 && CompatRead(object + offset, &value, sizeof(value));
 }
 
+int ShieldTraceBool(u64 object, const char* name) {
+    u32 mask = 0;
+    const u32 offset = CompatOffset(object, name, &mask);
+    u32 bits = 0;
+    return offset != 0 && mask != 0 && CompatRead(object + offset, &bits, sizeof(bits))
+               ? static_cast<int>((bits & mask) != 0)
+               : -1;
+}
+
 u64 ShieldTraceLocal(u64 function, u64 frame, const char* name) {
     const u64 locals = CompatWord(frame + 0x30);
     u32 depth = 0;
@@ -889,17 +898,21 @@ bool ShieldTraceAssignment(void* object, void* frame, void* result, u64 code) {
                                                                     : "other";
     float damage = 0.0f;
     const bool damage_valid = ShieldTraceRead(contact, "DamageAmount", damage);
+    const u64 shield_def = CompatObject(shield, "m_ShieldDef");
+    const int primary_target = ShieldTraceBool(contact, "bWasPrimaryTarget");
+    const int primary_only = ShieldTraceBool(shield_def, "m_ReflectOnlyIfPrimaryTarget");
     assignment(object, frame, result);
     u8 resolution = 255;
     const bool resolved = CompatRead(resolution_field, &resolution, sizeof(resolution));
     LOG_INFO(Input,
              "[DMC SHIELD] hit shield={:#x} owner={:#x} contact={:#x} attacker={} "
              "axe={} gauntlets={} rebellion={} reflect={} damage={} damage_valid={} "
-             "health={} health_valid={} resolution={} resolution_valid={}",
+             "health={} health_valid={} primary_target={} primary_only={} resolution={} "
+             "resolution_valid={}",
              shield, owner, contact, character, ShieldTraceHasTag(contact, "Axe"),
              ShieldTraceHasTag(contact, "Gauntlets"), ShieldTraceHasTag(contact, "Rebellion"),
              ShieldTraceHasTag(contact, "Reflect"), damage, damage_valid, before, before_valid,
-             static_cast<unsigned>(resolution), resolved);
+             primary_target, primary_only, static_cast<unsigned>(resolution), resolved);
     return true;
 }
 
