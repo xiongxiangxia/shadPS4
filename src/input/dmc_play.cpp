@@ -17,6 +17,7 @@
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/types.h"
+#include "imgui/notifications_layer.h"
 
 namespace Input::DmcPlay {
 namespace {
@@ -1238,6 +1239,14 @@ bool ToggleTrainer(unsigned key) {
     if (key == 4 && (previous & bit) == 0) {
         trainer_resource_generation.fetch_add(1, std::memory_order_relaxed);
     }
+    constexpr std::array<const char*, 5> names = {
+        "Zero damage", "One-hit kill", "Enemy attacks disabled", "Infinite health and magic",
+        "Freeze timer"};
+    const bool enabled = (previous & bit) == 0;
+    shadNotifications::QueueNotification(
+        std::string("DmC [") + std::to_string(key) + "] " + names[key - 1] +
+            (enabled ? " ON" : " OFF"),
+        2.0f, shadNotifications::position::TopLeft, shadNotifications::stockIcons::Input);
     LOG_INFO(Input, "[DMC TRAINER] Key {} {}", key, (previous & bit) == 0 ? "on" : "off");
     return true;
 }
