@@ -804,16 +804,16 @@ void CompatDispatch(void* object, void* function, void* parameters, void* result
             float damage = 0.0f;
             if (offset < 0x400 && CompatRead(reinterpret_cast<u64>(parameters) + offset,
                                              &damage, sizeof(damage)) &&
-                damage > 0.0f && damage <= std::numeric_limits<float>::max() / 2.0f) {
-                const float doubled = damage * 2.0f;
+                damage > 0.0f && damage <= std::numeric_limits<float>::max() / 5.0f) {
+                const float boosted = damage * 5.0f;
                 auto* argument = static_cast<u8*>(parameters) + offset;
-                std::memcpy(argument, &doubled, sizeof(doubled));
+                std::memcpy(argument, &boosted, sizeof(boosted));
                 native_condition_dispatch(object, function, parameters, result);
                 std::memcpy(argument, &damage, sizeof(damage));
                 if (shield_trace.load(std::memory_order_relaxed) &&
                     trainer_trace_boss_hits.fetch_add(1, std::memory_order_relaxed) < 16) {
                     LOG_INFO(Input, "[DMC TRAINER] boss damage input={} adjusted={}", damage,
-                             doubled);
+                             boosted);
                 }
                 return;
             }
