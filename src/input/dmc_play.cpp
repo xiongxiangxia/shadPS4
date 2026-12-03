@@ -538,6 +538,7 @@ bool CompatPending() {
 extern std::atomic<bool> shield_trace;
 std::atomic<u32> trainer_trace_reads{0};
 std::atomic<u32> trainer_trace_ai_ticks{0};
+std::atomic<u32> trainer_trace_boss_hits{0};
 #include "input/dmc_evade_trace.inl"
 
 CompatGun CompatTarget(u64 definition) {
@@ -783,7 +784,38 @@ void PS4_SYSV_ABI CompatBool(void* object, void* frame, void* result) {
 
 void CompatDispatch(void* object, void* function, void* parameters, void* result, u64 caller) {
     const u64 address = reinterpret_cast<u64>(object);
-    if ((trainer_flags.load(std::memory_order_relaxed) & DenyAttacks) != 0 &&
+    const u32 flags = trainer_flags.load(std::memory_order_relaxed);
+    if ((flags & (OneHitKill | ZeroDamage)) == OneHitKill && parameters != nullptr &&
+        CompatFunction(reinterpret_cast<u64>(function), "DealHealthDamage") &&
+        CompatClass(address, "DVPawn_Boss")) {
+        const u64 function_address = reinterpret_cast<u64>(function);
+        u32 visited = 0;
+        for (u64 property = CompatWord(function_address + 0x70); property != 0 && visited < 64;
+             property = CompatWord(property + 0x60), ++visited) {
+            if (!CompatName(property, "fHealthDamage")) {
+                continue;
+            }
+            const u32 offset = LiveDword(property + 0x90);
+            float damage = 0.0f;
+            if (offset < 0x400 && CompatRead(reinterpret_cast<u64>(parameters) + offset,
+                                             &damage, sizeof(damage)) &&
+                damage > 0.0f && damage <= std::numeric_limits<float>::max() / 2.0f) {
+                const float doubled = damage * 2.0f;
+                auto* argument = static_cast<u8*>(parameters) + offset;
+                std::memcpy(argument, &doubled, sizeof(doubled));
+                native_condition_dispatch(object, function, parameters, result);
+                std::memcpy(argument, &damage, sizeof(damage));
+                if (shield_trace.load(std::memory_order_relaxed) &&
+                    trainer_trace_boss_hits.fetch_add(1, std::memory_order_relaxed) < 16) {
+                    LOG_INFO(Input, "[DMC TRAINER] boss damage input={} adjusted={}", damage,
+                             doubled);
+                }
+                return;
+            }
+            break;
+        }
+    }
+    if ((flags & DenyAttacks) != 0 &&
         CompatFunction(reinterpret_cast<u64>(function), "Tick") &&
         CompatClass(address, "DVAIController")) {
         const u64 pawn = CompatObject(address, "m_NTPawn");
@@ -1257,6 +1289,7 @@ bool ToggleShieldTrace() {
     const bool enabled = !shield_trace.load(std::memory_order_relaxed);
     trainer_trace_reads.store(0, std::memory_order_relaxed);
     trainer_trace_ai_ticks.store(0, std::memory_order_relaxed);
+    trainer_trace_boss_hits.store(0, std::memory_order_relaxed);
     shield_trace.store(enabled, std::memory_order_relaxed);
     LOG_INFO(Input, "[DMC SHIELD] Capture {} trainer_flags={:#x}", enabled ? "on" : "off",
              trainer_flags.load(std::memory_order_relaxed));
