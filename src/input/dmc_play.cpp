@@ -537,6 +537,7 @@ bool CompatPending() {
 
 extern std::atomic<bool> shield_trace;
 std::atomic<u32> trainer_trace_reads{0};
+std::atomic<u32> trainer_trace_ai_ticks{0};
 #include "input/dmc_evade_trace.inl"
 
 CompatGun CompatTarget(u64 definition) {
@@ -778,6 +779,19 @@ void PS4_SYSV_ABI CompatBool(void* object, void* frame, void* result) {
 
 void CompatDispatch(void* object, void* function, void* parameters, void* result, u64 caller) {
     const u64 address = reinterpret_cast<u64>(object);
+    if ((trainer_flags.load(std::memory_order_relaxed) & DenyAttacks) != 0 &&
+        CompatFunction(reinterpret_cast<u64>(function), "Tick") &&
+        CompatClass(address, "DVAIController")) {
+        const u64 pawn = CompatObject(address, "m_NTPawn");
+        if (CompatClass(pawn, "DVPawn_NormalEnemy") || CompatClass(pawn, "DVPawn_Boss")) {
+            if (shield_trace.load(std::memory_order_relaxed) &&
+                trainer_trace_ai_ticks.fetch_add(1, std::memory_order_relaxed) < 16) {
+                LOG_INFO(Input, "[DMC TRAINER] suppressed AI tick controller={:#x} pawn={:#x}",
+                         address, pawn);
+            }
+            return;
+        }
+    }
 #ifdef ENABLE_DMC_EVADE_TRACE
     if (EvadeTrace::DispatchRootCondition(object, function, parameters, result, caller)) {
         return;
@@ -1238,6 +1252,7 @@ bool ToggleShieldTrace() {
     }
     const bool enabled = !shield_trace.load(std::memory_order_relaxed);
     trainer_trace_reads.store(0, std::memory_order_relaxed);
+    trainer_trace_ai_ticks.store(0, std::memory_order_relaxed);
     shield_trace.store(enabled, std::memory_order_relaxed);
     LOG_INFO(Input, "[DMC SHIELD] Capture {} trainer_flags={:#x}", enabled ? "on" : "off",
              trainer_flags.load(std::memory_order_relaxed));
