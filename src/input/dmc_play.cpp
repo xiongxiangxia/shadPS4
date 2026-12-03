@@ -691,13 +691,17 @@ void PS4_SYSV_ABI CompatBool(void* object, void* frame, void* result) {
     }
     const u32 flags = trainer_flags.load(std::memory_order_relaxed);
     if (shield_trace.load(std::memory_order_relaxed) &&
-        trainer_trace_reads.load(std::memory_order_relaxed) < 40 &&
-        ((CompatName(property, "m_GlobalAttackDenial") &&
-          CompatClass(reinterpret_cast<u64>(object), "DVAICoordinator")) ||
-         (CompatName(property, "m_TimerPaused") &&
-          CompatClass(reinterpret_cast<u64>(object), "DVBloodyPalaceManager")))) {
-        trainer_trace_reads.fetch_add(1, std::memory_order_relaxed);
-        LOG_INFO(Input, "[DMC TRAINER] bool read property={:#x} flags={:#x}", property, flags);
+        trainer_trace_reads.load(std::memory_order_relaxed) < 40) {
+        const u64 trace_object = reinterpret_cast<u64>(object);
+        const bool ai = CompatName(property, "m_GlobalAttackDenial") &&
+                        CompatClass(trace_object, "DVAICoordinator");
+        const bool timer = CompatName(property, "m_TimerPaused") &&
+                           CompatClass(trace_object, "DVBloodyPalaceManager");
+        if (ai || timer) {
+            trainer_trace_reads.fetch_add(1, std::memory_order_relaxed);
+            LOG_INFO(Input, "[DMC TRAINER] {} read flags={:#x}",
+                     ai ? "AI denial" : "palace timer paused", flags);
+        }
     }
     if ((flags & (DenyAttacks | FreezeTimer | FullResources)) != 0) {
         const u64 address = reinterpret_cast<u64>(object);
