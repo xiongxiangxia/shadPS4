@@ -207,7 +207,13 @@ void PS4_SYSV_ABI Create(void* manager, u64 token, u64 owner) {
     const auto address = reinterpret_cast<u64>(manager);
     if (!installed || compat.pawn == 0 ||
         !CompatNameIndex(static_cast<u32>(token), "EvadesBuffer") ||
-        address != CompatWord(compat.pawn + 0x9c0) || !IsSupportedEvadeOwner(owner)) {
+        address != CompatWord(compat.pawn + 0x9c0)) {
+        return create_token(manager, token, owner);
+    }
+    if (!IsSupportedEvadeOwner(owner)) {
+        if (shield_trace.load(std::memory_order_relaxed)) {
+            LOG_INFO(Input, "[DMC EVADE] untracked buffer owner={:#x}", owner);
+        }
         return create_token(manager, token, owner);
     }
     AngelEvadeBuffer buffer{address, token, owner};
