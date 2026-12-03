@@ -28,6 +28,7 @@ struct NotificationInfo {
     position pos;
     ImGui::RefCountedTexture icon;
     bool addIconBackground; // adds gray background (mostly for black icons)
+    bool instant = false;
 };
 
 class NotificationsUI final : public ImGui::Layer {
@@ -48,8 +49,8 @@ private:
 };
 
 void QueueNotification(std::string message, float timer, position pos,
-                       stockIcons = shadNotifications::stockIcons::shadPS4);
+                       stockIcons = shadNotifications::stockIcons::shadPS4, bool instant = false);
 void QueueNotification(std::string message, float timer, position pos, std::vector<u8> pngData,
-                       bool iconBackground = false);
+                       bool iconBackground = false, bool instant = false);
 
 }; // namespace shadNotifications

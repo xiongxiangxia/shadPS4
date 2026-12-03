@@ -50,7 +50,7 @@ void NotificationsUI::Draw() {
                        std::max({70 * AdjustHeight, (textHeight + padding.y * 2.0f)})};
 
     elapsed_time += io.DeltaTime;
-    float progress = std::min(elapsed_time / animation_duration, 1.0f);
+    float progress = currentInfo.instant ? 1.0f : std::min(elapsed_time / animation_duration, 1.0f);
     float final_pos_x, start_x;
     float height;
 
@@ -76,7 +76,9 @@ void NotificationsUI::Draw() {
     ImGui::SetNextWindowPos(current_pos);
 
     // If the remaining time of the notif is less than or equal to 1 second, the fade-out begins.
-    if (currentInfo.timer <= 1.0f) {
+    if (currentInfo.instant) {
+        fade_opacity = 1.0f;
+    } else if (currentInfo.timer <= 1.0f) {
         float fade_out_time = 1.0f - (currentInfo.timer / 1.0f);
         fade_opacity = 1.0f - fade_out_time;
     } else {
@@ -126,7 +128,7 @@ void NotificationsUI::Draw() {
     }
 }
 
-void QueueNotification(std::string message, float timer, position pos, stockIcons icon) {
+void QueueNotification(std::string message, float timer, position pos, stockIcons icon, bool instant) {
     auto resource = cmrc::res::get_filesystem();
     auto file = resource.open(iconMap.at(icon));
     std::vector<u8> imgdata = std::vector<u8>(file.begin(), file.end());
@@ -138,11 +140,11 @@ void QueueNotification(std::string message, float timer, position pos, stockIcon
         addBackground = true;
     }
 
-    QueueNotification(message, timer, pos, imgdata, addBackground);
+    QueueNotification(message, timer, pos, imgdata, addBackground, instant);
 }
 
 void QueueNotification(std::string message, float timer, position pos, std::vector<u8> pngData,
-                       bool addBackground) {
+                       bool addBackground, bool instant) {
     std::lock_guard<std::mutex> lock(queueMtx);
 
     NotificationInfo info;
@@ -151,6 +153,7 @@ void QueueNotification(std::string message, float timer, position pos, std::vect
     info.pos = pos;
     info.icon = ImGui::RefCountedTexture::DecodePngTexture(pngData);
     info.addIconBackground = addBackground;
+    info.instant = instant;
 
     if (!current_notif.has_value()) {
         current_notif.emplace(info);

@@ -535,6 +535,8 @@ bool CompatPending() {
     return true;
 }
 
+extern std::atomic<bool> shield_trace;
+std::atomic<u32> trainer_trace_reads{0};
 #include "input/dmc_evade_trace.inl"
 
 CompatGun CompatTarget(u64 definition) {
@@ -687,12 +689,23 @@ void PS4_SYSV_ABI CompatBool(void* object, void* frame, void* result) {
         return compat_bool(object, frame, result);
     }
     const u32 flags = trainer_flags.load(std::memory_order_relaxed);
+    if (shield_trace.load(std::memory_order_relaxed) &&
+        trainer_trace_reads.load(std::memory_order_relaxed) < 40 &&
+        ((CompatName(property, "m_GlobalAttackDenial") &&
+          CompatClass(reinterpret_cast<u64>(object), "DVAICoordinator")) ||
+         (CompatName(property, "m_TimerPaused") &&
+          CompatClass(reinterpret_cast<u64>(object), "DVBloodyPalaceManager")))) {
+        trainer_trace_reads.fetch_add(1, std::memory_order_relaxed);
+        LOG_INFO(Input, "[DMC TRAINER] bool read property={:#x} flags={:#x}", property, flags);
+    }
     if ((flags & (DenyAttacks | FreezeTimer | FullResources)) != 0) {
         const u64 address = reinterpret_cast<u64>(object);
         if (((flags & DenyAttacks) != 0 && CompatName(property, "m_GlobalAttackDenial") &&
              CompatClass(address, "DVAICoordinator")) ||
             ((flags & FreezeTimer) != 0 && CompatName(property, "m_Paused") &&
              CompatClass(address, "DVSeqAct_Timer")) ||
+            ((flags & FreezeTimer) != 0 && CompatName(property, "m_TimerPaused") &&
+             CompatClass(address, "DVBloodyPalaceManager")) ||
             ((flags & FullResources) != 0 && CompatName(property, "m_bCheatInfinitePoints") &&
              CompatClass(address, "DVTriggerComponent") &&
              CompatObject(compat.pawn, "m_TriggerComponent") == address) ||
@@ -1224,6 +1237,7 @@ bool ToggleShieldTrace() {
         return false;
     }
     const bool enabled = !shield_trace.load(std::memory_order_relaxed);
+    trainer_trace_reads.store(0, std::memory_order_relaxed);
     shield_trace.store(enabled, std::memory_order_relaxed);
     LOG_INFO(Input, "[DMC SHIELD] Capture {} trainer_flags={:#x}", enabled ? "on" : "off",
              trainer_flags.load(std::memory_order_relaxed));
@@ -1246,7 +1260,7 @@ bool ToggleTrainer(unsigned key) {
     shadNotifications::QueueNotification(
         std::string("DmC [") + std::to_string(key) + "] " + names[key - 1] +
             (enabled ? " ON" : " OFF"),
-        2.0f, shadNotifications::position::TopLeft, shadNotifications::stockIcons::Input);
+        1.0f, shadNotifications::position::TopLeft, shadNotifications::stockIcons::Input, true);
     LOG_INFO(Input, "[DMC TRAINER] Key {} {}", key, (previous & bit) == 0 ? "on" : "off");
     return true;
 }

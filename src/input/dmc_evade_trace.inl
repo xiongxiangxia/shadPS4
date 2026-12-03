@@ -117,7 +117,13 @@ u32 PS4_SYSV_ABI Graph(void* graph, void* event) {
     if ((LiveDword(addr + 0x90) & 1) == 0 || LiveWord(addr + 0x88) != 0) {
         return graph_event(graph, event);
     }
-    if (BlockedAerialEvade(*evade_press) != nullptr) {
+    const char* blocked = BlockedAerialEvade(*evade_press);
+    if (shield_trace.load(std::memory_order_relaxed)) {
+        LOG_INFO(Input, "[DMC EVADE] graph={:#x} token={:#x} owner={:#x} mode={} decision={}",
+                 addr, angel_buffer.token, angel_buffer.owner, evade_press->mode,
+                 blocked ? blocked : "try native selection");
+    }
+    if (blocked != nullptr) {
         return graph_event(graph, event);
     }
 
@@ -176,12 +182,15 @@ void BeforeSelect(void* event, u64 caller) {
     }
 }
 
-bool IsAngelEvadeOwner(u64 owner) {
+bool IsSupportedEvadeOwner(u64 owner) {
     const auto name = static_cast<u32>(owner);
     return CompatNameIndex(name, "Action_AngelEvade_Ground") ||
            CompatNameIndex(name, "Action_AngelEvade_Ground_3rd") ||
            CompatNameIndex(name, "Action_AngelEvade_Air") ||
-           CompatNameIndex(name, "Action_AngelEvade_Air_3rd");
+           CompatNameIndex(name, "Action_AngelEvade_Air_3rd") ||
+           CompatNameIndex(name, "Action_NormalEvade") ||
+           CompatNameIndex(name, "Action_DemonSkillEvade") ||
+           CompatNameIndex(name, "Action_DemonSkillEvade_Air");
 }
 
 void PS4_SYSV_ABI SetBuffer(void* graph, void* frame, void* result) {
@@ -198,7 +207,7 @@ void PS4_SYSV_ABI Create(void* manager, u64 token, u64 owner) {
     const auto address = reinterpret_cast<u64>(manager);
     if (!installed || compat.pawn == 0 ||
         !CompatNameIndex(static_cast<u32>(token), "EvadesBuffer") ||
-        address != CompatWord(compat.pawn + 0x9c0) || !IsAngelEvadeOwner(owner)) {
+        address != CompatWord(compat.pawn + 0x9c0) || !IsSupportedEvadeOwner(owner)) {
         return create_token(manager, token, owner);
     }
     AngelEvadeBuffer buffer{address, token, owner};
@@ -208,6 +217,10 @@ void PS4_SYSV_ABI Create(void* manager, u64 token, u64 owner) {
     creating_buffer = previous;
     if (buffer.graph != 0) {
         angel_buffer = buffer;
+        if (shield_trace.load(std::memory_order_relaxed)) {
+            LOG_INFO(Input, "[DMC EVADE] buffer owner={:#x} graph={:#x} token={:#x}", owner,
+                     buffer.graph, token);
+        }
     }
 }
 
@@ -232,6 +245,18 @@ u32 Aggregate(void* object, void* input_event, u32 input, u32 (*original)(void*,
         return original(object, input_event, input);
     }
     EvadePress press{aggregator, event, mode};
+    if (shield_trace.load(std::memory_order_relaxed)) {
+        u32 ground_mask = 0;
+        const u32 ground_offset = CompatOffset(compat.pawn, "m_bOnGround", &ground_mask);
+        u32 ground_flags = 0;
+        const bool ground_valid = ground_offset != 0 && ground_mask != 0 &&
+                                  CompatRead(compat.pawn + ground_offset, &ground_flags,
+                                             sizeof(ground_flags));
+        LOG_INFO(Input,
+                 "[DMC EVADE] press mode={} ground={} tracked_owner={:#x} token_count={}",
+                 mode, ground_valid ? static_cast<int>((ground_flags & ground_mask) != 0) : -1,
+                 angel_buffer.owner, TokenCount(angel_buffer.manager, angel_buffer.token));
+    }
     auto* previous = evade_press;
     evade_press = &press;
     const u32 accepted = original(object, input_event, input);
