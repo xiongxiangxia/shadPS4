@@ -785,9 +785,14 @@ void PS4_SYSV_ABI CompatBool(void* object, void* frame, void* result) {
 void CompatDispatch(void* object, void* function, void* parameters, void* result, u64 caller) {
     const u64 address = reinterpret_cast<u64>(object);
     const u32 flags = trainer_flags.load(std::memory_order_relaxed);
+    bool boss_damage = false;
     if ((flags & (OneHitKill | ZeroDamage)) == OneHitKill && parameters != nullptr &&
         CompatFunction(reinterpret_cast<u64>(function), "DealHealthDamage") &&
-        CompatClass(address, "DVPawn_Boss")) {
+        address != compat.pawn && CompatClass(address, "DVPawn")) {
+        boss_damage = CompatClass(address, "DVPawn_Boss") ||
+                      CompatClass(CompatObject(address, "m_Controller"), "DVAIController_Boss");
+    }
+    if (boss_damage) {
         const u64 function_address = reinterpret_cast<u64>(function);
         u32 visited = 0;
         for (u64 property = CompatWord(function_address + 0x70); property != 0 && visited < 64;
@@ -819,7 +824,9 @@ void CompatDispatch(void* object, void* function, void* parameters, void* result
         CompatFunction(reinterpret_cast<u64>(function), "Tick") &&
         CompatClass(address, "DVAIController")) {
         const u64 pawn = CompatObject(address, "m_NTPawn");
-        if (CompatClass(pawn, "DVPawn_NormalEnemy") || CompatClass(pawn, "DVPawn_Boss")) {
+        if (pawn != compat.pawn &&
+            (CompatClass(pawn, "DVPawn_NormalEnemy") || CompatClass(pawn, "DVPawn_Boss") ||
+             (CompatClass(pawn, "DVPawn") && CompatClass(address, "DVAIController_Boss")))) {
             if (shield_trace.load(std::memory_order_relaxed) &&
                 trainer_trace_ai_ticks.fetch_add(1, std::memory_order_relaxed) < 16) {
                 LOG_INFO(Input, "[DMC TRAINER] suppressed AI tick controller={:#x} pawn={:#x}",
